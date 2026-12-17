@@ -6,7 +6,7 @@ from datetime import datetime
 
 from vpredict.domain.models import Match
 from vpredict.features.rounds import (
-    SideStrength, logistic, logit, map_attack_rates, team_strength,
+    SideStrength, logistic, logit, map_attack_rates, raw_strengths, team_strength,
 )
 from vpredict.features.roster import latest_lineup
 from vpredict.features.teams import TeamKey
@@ -29,6 +29,7 @@ class MapPrediction:
 def predict_map(
     matches: Sequence[Match], team_a: TeamKey, team_b: TeamKey,
     map_name: str, as_of: datetime, config: WeightConfig = WeightConfig(),
+    adjust_opponents: bool = False,
 ) -> MapPrediction:
     if team_a[0] != team_b[0]:
         raise ValueError("as equipes vem de fontes diferentes")
@@ -43,8 +44,10 @@ def predict_map(
             matches, source, team_id, roster, as_of, config))
 
     rates = map_attack_rates(matches, as_of, config)
-    a = team_strength(samples[0], map_name, rates)
-    b = team_strength(samples[1], map_name, rates)
+    opponents = (raw_strengths(matches, as_of, rates, config)
+                 if adjust_opponents else None)
+    a = team_strength(samples[0], map_name, rates, opponents)
+    b = team_strength(samples[1], map_name, rates, opponents)
     base = rates.get(map_name.casefold(), 0.5)
     attack = logistic(logit(base) + a.attack - b.defense)
     defense = logistic(logit(1 - base) + a.defense - b.attack)

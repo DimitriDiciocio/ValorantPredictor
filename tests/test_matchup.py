@@ -71,3 +71,34 @@ def test_command(monkeypatch, tmp_path, capsys):
     assert main(args) == 1
     assert main(args + ["--demo"]) == 0
     assert "FICTICIOS" in capsys.readouterr().out
+
+
+def test_opponent_strengths_are_ordered():
+    from vpredict.features.rounds import raw_strengths
+    strengths = raw_strengths(MATCHES, NOW, map_attack_rates(MATCHES, NOW))
+    total = {team[1]: sum(values) for team, values in strengths.items()}
+    assert total["A"] > total["H"]
+
+
+def test_strong_opponents_earn_more_credit_and_zero_shift_changes_nothing():
+    from vpredict.features.roster import latest_lineup
+    from vpredict.features.rounds import team_strength
+    from vpredict.features.weights import team_sample
+    rates = map_attack_rates(MATCHES, NOW)
+    roster = latest_lineup(MATCHES, "ficticio", "A", NOW)
+    sample = team_sample(MATCHES, "ficticio", "A", roster, NOW)
+    teams = {(m.source, t.source_id) for m in MATCHES for t in (m.team_a, m.team_b)}
+    plain = team_strength(sample, "Mapa 1", rates)
+    neutral = team_strength(sample, "Mapa 1", rates, {t: (0.0, 0.0) for t in teams})
+    tough = team_strength(sample, "Mapa 1", rates, {t: (0.5, 0.5) for t in teams})
+    assert neutral.attack == pytest.approx(plain.attack)
+    assert neutral.defense == pytest.approx(plain.defense)
+    assert tough.attack > plain.attack and tough.defense > plain.defense
+
+
+def test_adjusted_prediction_ignores_the_future():
+    cut = MATCHES[199].available_at
+    full = predict_map(MATCHES, A, H, "Mapa 1", cut, adjust_opponents=True)
+    assert full == predict_map(MATCHES[:200], A, H, "Mapa 1", cut,
+                               adjust_opponents=True)
+    assert full.odds.win_a != predict_map(MATCHES, A, H, "Mapa 1", cut).odds.win_a

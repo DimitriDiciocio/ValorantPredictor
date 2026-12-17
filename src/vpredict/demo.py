@@ -4,7 +4,7 @@ import random
 from datetime import datetime, timedelta, timezone
 
 from vpredict.domain.models import (
-    Event, MapResult, Match, PlayerStats, Team,
+    Event, MapResult, Match, PlayerStats, Team, VetoAction,
 )
 
 START = datetime(2000, 1, 1, 12, tzinfo=timezone.utc)
@@ -103,5 +103,60 @@ def fictional_detailed_matches(total: int = 300, seed: int = 7) -> list[Match]:
             best_of=3, team_a=Team(first, f"Time {first}"),
             team_b=Team(second, f"Time {second}"),
             event=Event("demo", "Evento Ficticio"), maps=tuple(maps),
+        ))
+    return matches
+
+
+VETO_MAPS = [f"Mapa {n}" for n in range(1, 8)]
+
+
+def veto_preferences(seed: int = 11) -> dict[str, dict[str, float]]:
+    """Gosto escondido de cada equipe inventada por cada mapa (0,2 a 1,0)."""
+    rng = random.Random(seed)
+    return {team: {name: rng.uniform(0.2, 1.0) for name in VETO_MAPS}
+            for team in sorted(STRENGTHS)}
+
+
+def fictional_veto_matches(total: int = 300, seed: int = 11) -> list[Match]:
+    """Series BO3 com vetos. Quem pica gosta do mapa; quem bane evita o que
+    desgosta e o que o adversario gosta."""
+    likes = veto_preferences(seed)
+    rng = random.Random(seed + 1)
+    matches = []
+    for number in range(total):
+        teams = tuple(rng.sample(sorted(STRENGTHS), 2))
+        remaining = list(VETO_MAPS)
+        vetoes, picked = [], {}
+        order = [(0, "ban"), (1, "ban"), (0, "pick"), (1, "pick"),
+                 (0, "ban"), (1, "ban")]
+        for position, (actor, action) in enumerate(order, 1):
+            me, other = teams[actor], teams[1 - actor]
+            if action == "pick":
+                weights = [likes[me][m] ** 3 for m in remaining]
+            else:
+                weights = [(likes[other][m] / likes[me][m]) ** 2 for m in remaining]
+            chosen = rng.choices(remaining, weights=weights)[0]
+            remaining.remove(chosen)
+            vetoes.append(VetoAction(position, action, chosen, teams[actor]))
+            if action == "pick":
+                picked[actor] = chosen
+        vetoes.append(VetoAction(7, "decider", remaining[0]))
+        sequence = [(picked[0], teams[0]), (picked[1], teams[1]),
+                    (remaining[0], None)]
+        maps, wins = [], [0, 0]
+        for map_name, picker in sequence:
+            score_a, score_b = _play_map(rng, 0.5)
+            wins[score_b > score_a] += 1
+            maps.append(MapResult(len(maps) + 1, map_name, score_a, score_b, picker))
+            if max(wins) == 2:
+                break
+        start = START + timedelta(days=number)
+        matches.append(Match(
+            source="ficticio", source_id=f"v{number:04d}", started_at=start,
+            ended_at=start + timedelta(hours=2), collected_at=start, best_of=3,
+            team_a=Team(teams[0], f"Time {teams[0]}"),
+            team_b=Team(teams[1], f"Time {teams[1]}"),
+            event=Event("demo", "Evento Ficticio"), maps=tuple(maps),
+            vetoes=tuple(vetoes),
         ))
     return matches
