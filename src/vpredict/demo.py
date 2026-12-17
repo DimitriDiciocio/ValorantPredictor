@@ -1,0 +1,107 @@
+"""Partidas FICTICIAS para demonstrar e testar. Nunca vao para o banco."""
+
+import random
+from datetime import datetime, timedelta, timezone
+
+from vpredict.domain.models import (
+    Event, MapResult, Match, PlayerStats, Team,
+)
+
+START = datetime(2000, 1, 1, 12, tzinfo=timezone.utc)
+# Forca escondida de cada equipe inventada; o modelo nao a enxerga.
+STRENGTHS = {"A": 0.60, "B": 0.56, "C": 0.53, "D": 0.50,
+             "E": 0.50, "F": 0.47, "G": 0.44, "H": 0.40}
+
+
+def _play_map(rng: random.Random, round_chance: float) -> tuple[int, int]:
+    a = b = 0
+    while not ((a >= 13 or b >= 13) and abs(a - b) >= 2):
+        if rng.random() < round_chance:
+            a += 1
+        else:
+            b += 1
+    return a, b
+
+
+def fictional_matches(total: int = 300, seed: int = 42) -> list[Match]:
+    rng = random.Random(seed)
+    matches = []
+    for number in range(total):
+        first, second = rng.sample(sorted(STRENGTHS), 2)
+        chance = 0.5 + (STRENGTHS[first] - STRENGTHS[second]) / 2
+        maps, wins_a, wins_b = [], 0, 0
+        while max(wins_a, wins_b) < 2:
+            score_a, score_b = _play_map(rng, chance)
+            wins_a += score_a > score_b
+            wins_b += score_b > score_a
+            maps.append(MapResult(len(maps) + 1, f"Mapa {len(maps) + 1}",
+                                  score_a, score_b))
+        start = START + timedelta(days=number)
+        matches.append(Match(
+            source="ficticio", source_id=f"{number:04d}", started_at=start,
+            ended_at=start + timedelta(hours=2), collected_at=start,
+            best_of=3, team_a=Team(first, f"Time {first}"),
+            team_b=Team(second, f"Time {second}"),
+            event=Event("demo", "Evento Ficticio"), maps=tuple(maps),
+        ))
+    return matches
+
+
+# Para cada equipe inventada: (vantagem no ataque, vantagem na defesa).
+SIDE_SKILL = {"A": (0.06, 0.04), "B": (0.02, 0.05), "C": (0.04, -0.01),
+              "D": (-0.02, 0.02), "E": (0.01, -0.01), "F": (-0.03, 0.00),
+              "G": (-0.03, -0.03), "H": (-0.05, -0.05)}
+# Chance media de o ataque vencer um round em cada mapa inventado.
+MAP_ATTACK = {"Mapa 1": 0.46, "Mapa 2": 0.50, "Mapa 3": 0.54}
+
+
+def fictional_detailed_matches(total: int = 300, seed: int = 7) -> list[Match]:
+    """Como fictional_matches, mas com quintetos e rounds por lado."""
+    rng = random.Random(seed)
+    matches = []
+    for number in range(total):
+        first, second = rng.sample(sorted(SIDE_SKILL), 2)
+        players = tuple(
+            PlayerStats(f"{team}{n}", f"Jogador {team}{n}", team)
+            for team in (first, second) for n in range(1, 6)
+        )
+        maps, wins = [], [0, 0]
+        for map_name in rng.sample(sorted(MAP_ATTACK), 3):
+            attack = [0, 0]
+            defense = [0, 0]
+            score = [0, 0]
+            played = 0
+            attacker_at_start = rng.randrange(2)
+            while not (max(score) >= 13 and abs(score[0] - score[1]) >= 2):
+                if played < 24:
+                    attacker = attacker_at_start ^ (played >= 12)
+                else:
+                    attacker = attacker_at_start ^ (played % 2)
+                defender = 1 - attacker
+                names = (first, second)
+                chance = (MAP_ATTACK[map_name]
+                          + SIDE_SKILL[names[attacker]][0]
+                          - SIDE_SKILL[names[defender]][1])
+                if rng.random() < chance:
+                    attack[attacker] += 1
+                    score[attacker] += 1
+                else:
+                    defense[defender] += 1
+                    score[defender] += 1
+                played += 1
+            wins[score[1] > score[0]] += 1
+            maps.append(MapResult(
+                len(maps) + 1, map_name, score[0], score[1], None,
+                attack[0], defense[0], attack[1], defense[1], players,
+            ))
+            if max(wins) == 2:
+                break
+        start = START + timedelta(days=number)
+        matches.append(Match(
+            source="ficticio", source_id=f"d{number:04d}", started_at=start,
+            ended_at=start + timedelta(hours=2), collected_at=start,
+            best_of=3, team_a=Team(first, f"Time {first}"),
+            team_b=Team(second, f"Time {second}"),
+            event=Event("demo", "Evento Ficticio"), maps=tuple(maps),
+        ))
+    return matches
